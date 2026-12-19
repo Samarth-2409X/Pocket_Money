@@ -2,10 +2,9 @@ const express = require("express");
 const router = express.Router();
 const zod = require("zod");
 const JWT = require("jsonwebtoken");
-const {User, Account} = require("../db");
-const {authmiddelware} = require("../middleware");
-const dotenv = require("dotenv");
-dotenv.config();
+const { User, Account } = require("../db");
+const { authmiddelware } = require("../middleware");
+const { JWT_SECREATE } = require("../config");
 
 const signupBody = zod.object({
     username: zod.string(),
@@ -23,51 +22,51 @@ const signinBody = zod.object({
 router.post("/signup", async (req, res) => {
     const parsed = signupBody.safeParse(req.body);
 
-  if (!parsed.success) {
-    return res.status(411).json({
-      msg: "Invalid input format"
-    });
-  }
-
-    const existingUser = await User.findOne({
-        username: req.body.username
-    })
-
-    if(existingUser){
-
+    if (!parsed.success) {
         return res.status(411).json({
-            msg:"user already exists"
-        })
+            msg: "Invalid input format"
+        });
     }
 
-    const user = await User.create({
-        username: req.body.username,
-        password:req.body.password,
-        firstname:req.body.firstname,
-        lastname:req.body.lastname
-    })
+    try {
+        const existingUser = await User.findOne({
+            username: req.body.username
+        });
 
-    const userId = user._id;
+        if (existingUser) {
+            return res.status(411).json({
+                msg: "user already exists"
+            });
+        }
 
-    await Account.create({
-        userId,
-        balance: 1 + Math.random() * 10000
-    })
+        const user = await User.create({
+            username: req.body.username,
+            password: req.body.password,
+            firstname: req.body.firstname,
+            lastname: req.body.lastname
+        });
 
-     console.log("JWT_SECREATE= ", process.env.JWT_SECREATE,);
-    const token = JWT.sign(
-        { userId: user._id },
-        process.env.JWT_SECREATE,
-        { expiresIn: "1h" }
-    );
+        const userId = user._id;
 
+        await Account.create({
+            userId,
+            balance: 1 + Math.random() * 10000
+        });
 
-    res.json({
-        msg:"user created successfully",
-        token:token
-    })
+        const token = JWT.sign(
+            { userId: user._id },
+            JWT_SECREATE,
+            { expiresIn: "1h" }
+        );
 
-})
+        res.json({
+            msg: "user created successfully",
+            token: token
+        });
+    } catch (error) {
+        res.status(500).json({ msg: "Failed to create user", error: error.message });
+    }
+});
 
 router.post("/signin", async (req, res) => {
     const parseResult = signinBody.safeParse(req.body);
@@ -77,22 +76,25 @@ router.post("/signin", async (req, res) => {
 
     const { username, password } = req.body;
 
-    const user = await User.findOne({ username, password });
-    if (!user) {
-        return res.status(401).json({ msg: "Invalid credentials" });
+    try {
+        const user = await User.findOne({ username, password });
+        if (!user) {
+            return res.status(401).json({ msg: "Invalid credentials" });
+        }
+
+        const token = JWT.sign(
+            { userId: user._id },
+            JWT_SECREATE,
+            { expiresIn: "1h" }
+        );
+
+        res.json({
+            token,
+            userId: user._id
+        });
+    } catch (error) {
+        res.status(500).json({ msg: "Failed to sign in", error: error.message });
     }
-
-    console.log("JWT_SECREATE= ", process.env.JWT_SECREATE);
-    const token = JWT.sign(
-      { userId: user._id },         
-      process.env.JWT_SECREATE,  
-      { expiresIn: "1h" }         
-    );
-
-    res.json({ 
-        token, 
-        userId: user._id
-     });
 });
 
 router.get("/me", authmiddelware, async (req, res) => {
@@ -137,25 +139,32 @@ router.put("/changepassword", authmiddelware, async (req, res) => {
 });
 
 
-router.get("/bulk", async(req,res) =>{
-    const filter = req.query.filter || "";
+router.get("/bulk", async (req, res) => {
+    try {
+        const filter = (req.query.filter || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const query = {
+            $or: [
+                { firstname: { $regex: filter, $options: "i" } },
+                { lastname: { $regex: filter, $options: "i" } }
+            ]
+        };
+        if (req.userId) {
+            query._id = { $ne: req.userId };
+        }
 
-    const users = await User.find({
-        $or: [
-            { firstname: { $regex: filter, $options: "i" } },
-            { lastname: { $regex: filter, $options: "i" } }
-        ],
-         _id: { $ne: req.userId }
-    })
+        const users = await User.find(query);
 
-    res.json({
-        user:users.map(user => ({
-            username:user.username,
-            firstname:user.firstname,
-            lastname:user.lastname,
-            _id:user._id
-        }))
-    })
-})
+        res.json({
+            user: users.map(user => ({
+                username: user.username,
+                firstname: user.firstname,
+                lastname: user.lastname,
+                _id: user._id
+            }))
+        });
+    } catch (error) {
+        res.status(500).json({ msg: "Failed to fetch users", error: error.message });
+    }
+});
 
 module.exports = router;

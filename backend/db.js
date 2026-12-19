@@ -1,8 +1,13 @@
 const mongoose = require("mongoose");
 
-const dotenv = require("dotenv");
-dotenv.config();
-mongoose.connect(process.env.MONGO_URL);
+async function connectDB() {
+    const mongoUrl = process.env.MONGO_URL;
+    if (!mongoUrl) {
+        throw new Error("Missing required environment variable: MONGO_URL");
+    }
+    await mongoose.connect(mongoUrl);
+    console.log("Connected to MongoDB");
+}
 
 
 const userSchema = new mongoose.Schema({
@@ -40,6 +45,7 @@ const User = mongoose.model("User", userSchema);
 module.exports = {
     User,
     Account,
-    Transaction
+    Transaction,
+    connectDB
 };
 

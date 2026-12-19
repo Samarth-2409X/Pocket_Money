@@ -7,13 +7,21 @@ const {Transaction} = require("../db");
 const router = express.Router();
 
 router.get("/balance", authmiddelware, async (req, res) => {
-    const account = await Account.findOne({
-        userId: req.userId
-    });
+    try {
+        const account = await Account.findOne({
+            userId: req.userId
+        });
 
-    res.json({
-        balance: account.balance
-    })
+        if (!account) {
+            return res.status(404).json({ msg: "Account not found" });
+        }
+
+        res.json({
+            balance: account.balance
+        });
+    } catch (error) {
+        res.status(500).json({ msg: "Failed to fetch balance", error: error.message });
+    }
 });
 
 router.post("/transfer", authmiddelware, async (req, res) => {
@@ -22,15 +30,21 @@ router.post("/transfer", authmiddelware, async (req, res) => {
 
     try {
         const { amount, to } = req.body;
+        const numericAmount = Number(amount);
+
+        if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+            await session.abortTransaction();
+            return res.status(400).json({ msg: "Enter a valid amount" });
+        }
+
+        if (!to || !mongoose.Types.ObjectId.isValid(to)) {
+            await session.abortTransaction();
+            return res.status(400).json({ message: "Invalid account" });
+        }
 
         const account = await Account.findOne({ userId: req.userId }).session(session);
 
-        if(amount <= 0){
-            await session.abortTransaction();
-            return res.status(403).json({ msg: "Enter the correct amount" });
-        }
-
-        if (!account || account.balance < amount) {
+        if (!account || account.balance < numericAmount) {
             await session.abortTransaction();
             return res.status(400).json({ message: "Insufficient balance" });
         }
@@ -42,28 +56,30 @@ router.post("/transfer", authmiddelware, async (req, res) => {
         }
 
         await Account.updateOne(
-            { userId: req.userId }, 
-            { $inc: { balance: -amount } }, 
+            { userId: req.userId },
+            { $inc: { balance: -numericAmount } },
             { session }
         );
 
         await Account.updateOne(
-            { userId: to }, 
-            { $inc: { balance: amount } }, 
+            { userId: to },
+            { $inc: { balance: numericAmount } },
             { session }
         );
 
         await Transaction.create([{
             from: req.userId,
             to,
-            amount
+            amount: numericAmount
         }], { session });
 
         await session.commitTransaction();
         res.json({ message: "Transfer successful" });
 
     } catch (error) {
-        await session.abortTransaction();
+        if (session.inTransaction()) {
+            await session.abortTransaction();
+        }
         res.status(500).json({ message: "Transaction failed", error: error.message });
     } finally {
         session.endSession();
